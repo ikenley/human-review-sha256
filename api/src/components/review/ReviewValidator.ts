@@ -3,6 +3,8 @@ import addFormatsModule from "ajv-formats";
 import { badRequest } from "../../middleware/HttpException.ts";
 import {
   API_VERSION,
+  type CancelReviewRequest,
+  type ConfirmReviewRequest,
   type CreateReviewRequest,
   type JsonSchemaObject,
 } from "./Review.ts";
@@ -83,6 +85,51 @@ export const createReviewRequestSchema = {
   },
 } as const;
 
+const reasonSchema = { type: "string", minLength: 1, maxLength: 4000 } as const;
+
+/** Schema for the body of POST /api/review/{id}/confirm. The response itself
+ *  is validated separately, against the review's own response_schema. */
+export const confirmReviewRequestSchema = {
+  type: "object",
+  required: ["decision"],
+  // Picks the branch by `decision`, so errors describe that branch only
+  // instead of both.
+  discriminator: { propertyName: "decision" },
+  oneOf: [
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["api_version", "decision", "response"],
+      properties: {
+        api_version: { const: API_VERSION },
+        decision: { const: "APPROVE" },
+        response: { type: "object" },
+      },
+    },
+    {
+      type: "object",
+      additionalProperties: false,
+      required: ["api_version", "decision", "reason"],
+      properties: {
+        api_version: { const: API_VERSION },
+        decision: { const: "DENY" },
+        reason: reasonSchema,
+      },
+    },
+  ],
+} as const;
+
+/** Schema for the body of POST /api/review/{id}/cancel. */
+export const cancelReviewRequestSchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["api_version", "reason"],
+  properties: {
+    api_version: { const: API_VERSION },
+    reason: reasonSchema,
+  },
+} as const;
+
 const formatErrors = (errors: ErrorObject[] | null | undefined) =>
   (errors ?? []).map((e) => ({
     path: e.instancePath || "/",
@@ -99,11 +146,15 @@ const formatErrors = (errors: ErrorObject[] | null | undefined) =>
 export default class ReviewValidator {
   private ajv: Ajv;
   private validateCreate: ValidateFunction;
+  private validateConfirm: ValidateFunction;
+  private validateCancel: ValidateFunction;
 
   constructor() {
-    this.ajv = new Ajv({ allErrors: true, strict: false });
+    this.ajv = new Ajv({ allErrors: true, strict: false, discriminator: true });
     addFormats(this.ajv);
     this.validateCreate = this.ajv.compile(createReviewRequestSchema);
+    this.validateConfirm = this.ajv.compile(confirmReviewRequestSchema);
+    this.validateCancel = this.ajv.compile(cancelReviewRequestSchema);
   }
 
   /** Throws 400 with a list of problems, or returns the typed request. */
@@ -116,6 +167,26 @@ export default class ReviewValidator {
     const request = body as CreateReviewRequest;
     this.assertValidResponseSchema(request.response_schema);
     return request;
+  }
+
+  /** Throws 400, or returns the typed request. Doesn't check `response`
+   *  against the review's schema; see validateResponse. */
+  public parseConfirmRequest(body: unknown): ConfirmReviewRequest {
+    if (!this.validateConfirm(body)) {
+      throw badRequest("Invalid confirm request", {
+        errors: formatErrors(this.validateConfirm.errors),
+      });
+    }
+    return body as ConfirmReviewRequest;
+  }
+
+  public parseCancelRequest(body: unknown): CancelReviewRequest {
+    if (!this.validateCancel(body)) {
+      throw badRequest("Invalid cancel request", {
+        errors: formatErrors(this.validateCancel.errors),
+      });
+    }
+    return body as CancelReviewRequest;
   }
 
   /** Meta-validates and compiles a caller's response schema. Throws 400 if

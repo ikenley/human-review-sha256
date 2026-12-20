@@ -13,9 +13,13 @@ const conditionalCheckFailed = () => {
  */
 export class FakeDynamoDb {
   public items = new Map<string, Record<string, any>>();
+  /** Runs before each UpdateCommand is applied, to simulate a concurrent
+   *  writer winning a race. Cleared by reset(). */
+  public beforeUpdate: ((pk: string) => void) | null = null;
 
   public reset() {
     this.items.clear();
+    this.beforeUpdate = null;
   }
 
   public async send(command: unknown) {
@@ -50,13 +54,14 @@ export class FakeDynamoDb {
         ExpressionAttributeNames = {},
         ExpressionAttributeValues = {},
       } = command.input;
+      this.beforeUpdate?.(Key?.pk);
       const item = this.items.get(Key?.pk);
 
-      if (ConditionExpression === "#status = :pending") {
+      if (ConditionExpression === "#status = :from") {
         if (
           !item ||
           item[ExpressionAttributeNames["#status"]] !==
-            ExpressionAttributeValues[":pending"]
+            ExpressionAttributeValues[":from"]
         ) {
           throw conditionalCheckFailed();
         }
@@ -72,9 +77,13 @@ export class FakeDynamoDb {
         throw new Error(`FakeDynamoDb: unsupported update ${UpdateExpression}`);
       for (const assignment of match[1].split(",")) {
         const [name, value] = assignment.trim().split(/\s*=\s*/);
-        item[ExpressionAttributeNames[name]] = ExpressionAttributeValues[value];
+        item[ExpressionAttributeNames[name]] = structuredClone(
+          ExpressionAttributeValues[value],
+        );
       }
-      return {};
+      return command.input.ReturnValues === "ALL_NEW"
+        ? { Attributes: structuredClone(item) }
+        : {};
     }
 
     throw new Error(
@@ -83,19 +92,31 @@ export class FakeDynamoDb {
   }
 }
 
-/** Records every command input; `failWith` makes the next sends throw. */
+/** Records every command (its class name and input). `failWith` makes sends
+ *  throw; `respondWith` replaces the default empty response. */
 export class RecordingClient {
   public sent: any[] = [];
+  public commands: string[] = [];
   public failWith: Error | null = null;
+  public respondWith: Record<string, unknown> = {};
 
   public reset() {
     this.sent = [];
+    this.commands = [];
     this.failWith = null;
+    this.respondWith = {};
   }
 
   public async send(command: { input: unknown }) {
     if (this.failWith) throw this.failWith;
     this.sent.push(command.input);
-    return {};
+    this.commands.push(command.constructor.name);
+    return this.respondWith;
   }
 }
+
+export const namedError = (name: string, message = name) => {
+  const err = new Error(message);
+  err.name = name;
+  return err;
+};

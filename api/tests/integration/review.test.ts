@@ -14,6 +14,7 @@ import {
   UNLISTED_HUMAN,
   UNLISTED_MACHINE,
 } from "../helpers/buildTestApp.ts";
+import { createReview, validRequest } from "../helpers/requests.ts";
 import { bearer, humanToken, machineToken } from "../helpers/tokens.ts";
 
 let app: express.Application;
@@ -27,39 +28,6 @@ beforeEach(() => {
 });
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-const validRequest = (overrides: Record<string, unknown> = {}) => ({
-  api_version: "1",
-  task_type: "REVIEW_STORYBOOK_TEXT",
-  schema_version: "1",
-  title: "Confirm the storybook text",
-  description: "Confirm or edit the following poem",
-  notify: [ALLOWED_HUMAN],
-  payload: { content_type: "text/markdown", content: "# Dragon Season" },
-  response_schema: {
-    type: "object",
-    properties: {
-      title: { type: "string", title: "Title", default: "Dragon Season" },
-      lines: {
-        type: "array",
-        default: ["Spring", "Summer", "Fall", "Winter"],
-        items: { type: "string" },
-      },
-    },
-    required: ["title"],
-  },
-  context: { type: "STEP_FUNCTION", task_token: "secret-task-token" },
-  ...overrides,
-});
-
-const createReview = async (
-  body: unknown,
-  principal: string = ALLOWED_MACHINE,
-) =>
-  request(app)
-    .post(`${API_PREFIX}/review`)
-    .set("Authorization", bearer(await machineToken(principal)))
-    .send(body as object);
 
 describe("status", () => {
   test("GET /api/status is unauthenticated", async () => {

@@ -74,51 +74,58 @@ export default class ReviewRepository {
     return response.Item ? fromItem(response.Item as ReviewItem) : null;
   }
 
-  /** Move a PENDING review to ERROR. Returns false if it was no longer PENDING. */
+  /** Move a PENDING review to ERROR (a create side effect failed). */
   public async markError(reviewId: string, errorDetail: string) {
-    return this.transitionFromPending(reviewId, "ERROR", {
+    return this.transition(reviewId, "PENDING", "ERROR", {
       error_detail: errorDetail,
     });
   }
 
   /**
-   * Conditional status change out of PENDING. This is the guard that makes
-   * double-confirm and confirm-vs-expire races safe: exactly one writer wins.
+   * Conditional status change: succeeds only if the review is currently in
+   * `from`. This is the guard that makes double-confirm, confirm-vs-cancel and
+   * confirm-vs-expire races safe: exactly one writer wins.
+   *
+   * Returns the updated review, or null if it wasn't in `from` (or doesn't
+   * exist).
    */
-  public async transitionFromPending(
+  public async transition(
     reviewId: string,
-    status: Exclude<ReviewStatus, "PENDING">,
+    from: ReviewStatus,
+    to: ReviewStatus,
     fields: Partial<Omit<Review, "review_id" | "status">> = {},
-  ): Promise<boolean> {
+  ): Promise<Review | null> {
     const values: Record<string, unknown> = {
       ...fields,
-      status,
+      status: to,
       updated_on: new Date().toISOString(),
     };
-    const names: Record<string, string> = {};
-    const attributeValues: Record<string, unknown> = { ":pending": "PENDING" };
-    const sets = Object.entries(values).map(([key, value], i) => {
-      names[`#f${i}`] = key;
-      attributeValues[`:v${i}`] = value;
-      return `#f${i} = :v${i}`;
-    });
-    names["#status"] = "status";
+    const names: Record<string, string> = { "#status": "status" };
+    const attributeValues: Record<string, unknown> = { ":from": from };
+    const sets = Object.entries(values)
+      .filter(([, value]) => value !== undefined)
+      .map(([key, value], i) => {
+        names[`#f${i}`] = key;
+        attributeValues[`:v${i}`] = value;
+        return `#f${i} = :v${i}`;
+      });
 
     try {
-      await this.dynamoDBDocumentClient.send(
+      const response = await this.dynamoDBDocumentClient.send(
         new UpdateCommand({
           TableName: this.config.reviewTableName,
           Key: { pk: reviewId },
           UpdateExpression: `SET ${sets.join(", ")}`,
-          ConditionExpression: "#status = :pending",
+          ConditionExpression: "#status = :from",
           ExpressionAttributeNames: names,
           ExpressionAttributeValues: attributeValues,
+          ReturnValues: "ALL_NEW",
         }),
       );
-      return true;
+      return fromItem(response.Attributes as ReviewItem);
     } catch (e) {
       if (isConditionalCheckFailed(e)) {
-        return false;
+        return null;
       }
       throw e;
     }

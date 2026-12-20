@@ -12,6 +12,7 @@ const testEnv: Record<string, string> = {
   AWS_REGION: "us-east-1",
   BASE_DOMAIN: "",
   DYNAMODB_ENDPOINT: "",
+  EVENT_BUS_NAME: "test-bus",
   FROM_EMAIL_ADDRESS: "noreply@example.com",
   LOGS__LEVEL: "error",
   PORT: "8090",

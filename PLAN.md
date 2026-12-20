@@ -28,7 +28,8 @@ decision: APPROVE | DENY   (only set when a human confirms)
 ```
 
 - Every transition out of `PENDING` is a DynamoDB conditional update (`status = PENDING`). That makes double-confirm, confirm-vs-expire, and confirm-vs-cancel races safe.
-- When a confirm loses the race, the UI shows *"Already decided by {confirmation_principal_id} at {confirmation_timestamp}"* (or *"Expired"* / *"Cancelled"*).
+- When a confirm loses the race, the UI shows *"Already decided by {confirmation_email} at {confirmation_timestamp}"* (or *"Expired"* / *"Cancelled"*).
+- `ERROR` keeps the human's `decision`, so an errored review still can't be decided again.
 
 ## API layer
 
@@ -80,9 +81,10 @@ Returns the Review **without `context`**. The UI uses this to render the form, a
 { "api_version": "1", "decision": "DENY", "reason": "The second stanza doesn't scan" }
 ```
 
-- `200` with the updated review.
-- `409` if no longer `PENDING`; the body includes who decided and when.
-- `400` if `response` fails schema validation, or a DENY has no `reason`.
+- `200` with the updated review. If the callback or event fails, the decision is still recorded: the review comes back with `status: ERROR` and `error_detail`, still as a `200`.
+- `409` if no longer `PENDING`, or if `expires_at` has passed but the expiry schedule hasn't fired yet. The body includes `status`, `decision`, `confirmation_email` and `confirmation_timestamp`.
+- `400` if `response` fails validation against `response_schema`, or a DENY has no `reason`. APPROVE carries only `response`; DENY carries only `reason`.
+- `413` if the response would push the item past 350 KB, or (for Step Functions sources) the task output past 256 KiB.
 
 ### `POST /api/review/{review_id}/cancel` (machine)
 
@@ -90,7 +92,10 @@ Returns the Review **without `context`**. The UI uses this to render the form, a
 { "api_version": "1", "reason": "Execution aborted" }
 ```
 
-Sets `CANCELLED` and publishes the event. It does **not** call back to Step Functions, because the source asked for the cancel. Only the creating principal may cancel (`sub == source_principal_id`).
+Sets `CANCELLED`, stores `reason`, and publishes the event. It does **not** call back to Step Functions, because the source asked for the cancel. Only the creating principal may cancel (`sub == source_principal_id`).
+
+- `200` with the updated review. Cancelling an already `CANCELLED` review also returns `200` (idempotent).
+- `409` if the review is in any other non-`PENDING` state.
 
 ### Front-end route
 
@@ -145,6 +150,7 @@ One DynamoDB table with a partition key only. There's no sort key and no GSIs un
   "idempotency_key": "storybook-ord-98765-text",        // sparse
   "source_principal_id": "arn:aws:iam::924586450630:role/ik-dev-storybook-lambda", // JWT sub
   "confirmation_principal_id": "user_12345",            // sparse; JWT sub of the human
+  "confirmation_email": "approver@example.com",         // sparse; for "Already decided by X"
   "confirmation_timestamp": "2026-12-16T15:37:00Z",    // sparse
   "notify": ["approver@example.com"],
   "title": "Confirm the storybook text",
@@ -165,7 +171,7 @@ One DynamoDB table with a partition key only. There's no sort key and no GSIs un
   },
   "ui_schema": {},                                      // optional
   "response": null,                                     // set on APPROVE (and optionally DENY)
-  "reason": null,                                       // required on DENY
+  "reason": null,                                       // required on DENY and cancel
   "context": {                                          // server-side only
     "type": "STEP_FUNCTION",
     "task_token": "AAAA..."

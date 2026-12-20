@@ -16,7 +16,9 @@ const endpoint = optionalEnv("DYNAMODB_ENDPOINT", "http://localhost:8000");
 const tableName = optionalEnv("REVIEW_TABLE_NAME", "local-human-review");
 
 if (!/localhost|127\.0\.0\.1/.test(endpoint)) {
-  throw new Error(`Refusing to create a table on non-local endpoint ${endpoint}`);
+  throw new Error(
+    `Refusing to create a table on non-local endpoint ${endpoint}`,
+  );
 }
 
 const client = new DynamoDBClient({

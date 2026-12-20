@@ -1,5 +1,7 @@
+import type { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import type { SchedulerClient } from "@aws-sdk/client-scheduler";
 import type { SESClient } from "@aws-sdk/client-ses";
+import type { SFNClient } from "@aws-sdk/client-sfn";
 import type { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import type winston from "winston";
 import type AuthenticationMiddlewareProvider from "../auth/AuthenticationMiddlewareProvider.ts";
@@ -9,10 +11,13 @@ import type JwtValidationService from "../auth/JwtValidationService.ts";
 import type { Principal } from "../auth/Principal.ts";
 import type ExpiryScheduler from "../components/review/ExpiryScheduler.ts";
 import type NotificationService from "../components/review/NotificationService.ts";
+import type ResolutionService from "../components/review/ResolutionService.ts";
 import type ReviewController from "../components/review/ReviewController.ts";
+import type ReviewEventPublisher from "../components/review/ReviewEventPublisher.ts";
 import type ReviewRepository from "../components/review/ReviewRepository.ts";
 import type ReviewService from "../components/review/ReviewService.ts";
 import type ReviewValidator from "../components/review/ReviewValidator.ts";
+import type StepFunctionsCallback from "../components/review/StepFunctionsCallback.ts";
 import type StatusController from "../components/status/StatusController.ts";
 import type { AccessConfig } from "../config/AccessConfig.ts";
 import type { ConfigOptions } from "../config/index.ts";
@@ -38,8 +43,10 @@ export interface ApiCradle {
   principal: Principal;
 
   dynamoDBDocumentClient: DynamoDBDocumentClient;
+  eventBridgeClient: EventBridgeClient;
   schedulerClient: SchedulerClient;
   sesClient: SESClient;
+  sfnClient: SFNClient;
 
   issuerRegistry: IssuerRegistry;
   reviewValidator: ReviewValidator;
@@ -49,6 +56,9 @@ export interface ApiCradle {
   reviewRepository: ReviewRepository;
   notificationService: NotificationService;
   expiryScheduler: ExpiryScheduler;
+  stepFunctionsCallback: StepFunctionsCallback;
+  reviewEventPublisher: ReviewEventPublisher;
+  resolutionService: ResolutionService;
   reviewService: ReviewService;
 
   authenticationMiddlewareProvider: AuthenticationMiddlewareProvider;
