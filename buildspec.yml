@@ -1,0 +1,94 @@
+# CodeBuild: test everything, build both images, then deploy the three Lambdas
+# (and the frontend, once it exists).
+# Infrastructure: template-infrastructure/modules/human_review (cicd.tf), which
+# sets the env vars used below.
+
+version: 0.2
+
+phases:
+  install:
+    runtime-versions:
+      # Same major as the Lambda images (public.ecr.aws/lambda/nodejs:26)
+      nodejs: 26
+    commands:
+      # npm >= 12 is required by devEngines and the supply chain settings in .npmrc
+      - npm install -g npm@12.2.0
+      - node --version && npm --version
+  pre_build:
+    commands:
+      - echo Logging in to Amazon ECR...
+      - aws ecr get-login-password --region $AWS_DEFAULT_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_DEFAULT_REGION.amazonaws.com
+      - CWD=$(pwd)
+      - GIT_SHA=$(echo $CODEBUILD_RESOLVED_SOURCE_VERSION | cut -c 1-7)
+      # The ECR repos are IMMUTABLE, so the build number keeps a rebuild of the
+      # same commit from colliding with an existing tag.
+      - IMAGE_TAG="$GIT_SHA-$CODEBUILD_BUILD_NUMBER"
+      - API_IMAGE_URI="$API_REPOSITORY_URL:$IMAGE_TAG"
+      - SFN_SHIM_IMAGE_URI="$SFN_SHIM_REPOSITORY_URL:$IMAGE_TAG"
+      - echo "IMAGE_TAG=$IMAGE_TAG"
+  build:
+    commands:
+      - echo Build started on `date`
+      # Check and test before any image is built, so a failure costs minutes,
+      # not a deploy. The images install their own dependencies, so the host
+      # needs its own npm ci. client goes first: the API's contract test and
+      # the shim both import it.
+      - echo "Checking and testing client..."
+      - cd "$CWD/client"
+      - npm ci
+      - npx biome ci .
+      - npm run typecheck
+      - npm test
+      - echo "Checking and testing API..."
+      - cd "$CWD/api"
+      - npm ci
+      - npx biome ci .
+      - npm run typecheck
+      - npm test
+      - echo "Checking and testing sfn-shim..."
+      - cd "$CWD/sfn-shim"
+      - npm ci
+      - npx biome ci .
+      - npm run typecheck
+      - npm test
+      - echo "Building API image (API + expire Lambdas)..."
+      - cd "$CWD/api"
+      - docker build -t $API_IMAGE_URI -f Dockerfile-lambda --build-arg APP_VERSION=$IMAGE_TAG .
+      - echo "Building sfn-shim image (context is the repo root, for ../client)..."
+      - cd "$CWD"
+      - docker build -t $SFN_SHIM_IMAGE_URI -f sfn-shim/Dockerfile --build-arg APP_VERSION=$IMAGE_TAG .
+      - |
+        if [ -d "$CWD/frontend" ]; then
+          echo "Building front-end..."
+          cd "$CWD/frontend"
+          export VITE_VERSION=$IMAGE_TAG
+          npm ci
+          npm run build
+        else
+          echo "No frontend/ yet; skipping front-end build"
+        fi
+  post_build:
+    commands:
+      - |
+        if [ "$CODEBUILD_BUILD_SUCCEEDING" != "1" ]; then
+          echo "Build phase failed; skipping deployment"
+          exit 1
+        fi
+      - echo Build completed on `date`
+      - echo Pushing images...
+      - docker push $API_IMAGE_URI
+      - docker push $SFN_SHIM_IMAGE_URI
+      - echo "Deploying Lambdas..."
+      - aws lambda update-function-code --no-paginate --function-name $API_FUNCTION_NAME --image-uri $API_IMAGE_URI
+      - aws lambda update-function-code --no-paginate --function-name $EXPIRE_FUNCTION_NAME --image-uri $API_IMAGE_URI
+      - aws lambda update-function-code --no-paginate --function-name $SFN_SHIM_FUNCTION_NAME --image-uri $SFN_SHIM_IMAGE_URI
+      # Fail the build if an update doesn't finish (e.g. the image won't load).
+      - aws lambda wait function-updated-v2 --function-name $API_FUNCTION_NAME
+      - aws lambda wait function-updated-v2 --function-name $EXPIRE_FUNCTION_NAME
+      - aws lambda wait function-updated-v2 --function-name $SFN_SHIM_FUNCTION_NAME
+      - |
+        if [ -d "$CWD/frontend" ]; then
+          echo "Deploying the front-end..."
+          aws s3 sync "$CWD/frontend/dist/" "s3://$SITE_S3_BUCKET_NAME/" --delete
+          aws cloudfront create-invalidation --distribution-id $CDN_DISTRIBUTION_ID --paths "/*"
+        fi
