@@ -30,11 +30,15 @@ export const accessConfig: AccessConfig = parseAccessConfig({
 export const dynamo = new FakeDynamoDb();
 export const ses = new RecordingClient();
 export const scheduler = new RecordingClient();
+export const sfn = new RecordingClient();
+export const eventBridge = new RecordingClient();
 
 export const resetFakes = () => {
   dynamo.reset();
   ses.reset();
   scheduler.reset();
+  sfn.reset();
+  eventBridge.reset();
 };
 
 let app: express.Application | null = null;
@@ -57,6 +61,8 @@ export const buildTestApp = () => {
     dynamoDBDocumentClient: asValue(dynamo as any),
     sesClient: asValue(ses as any),
     schedulerClient: asValue(scheduler as any),
+    sfnClient: asValue(sfn as any),
+    eventBridgeClient: asValue(eventBridge as any),
   });
 
   app = express();

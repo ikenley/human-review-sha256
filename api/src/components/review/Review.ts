@@ -43,7 +43,10 @@ export type Review = {
   expires_at: string;
   idempotency_key?: string;
   source_principal_id: string;
+  /** The confirming human's `sub`. */
   confirmation_principal_id?: string;
+  /** The confirming human's email, for "Already decided by X". */
+  confirmation_email?: string;
   confirmation_timestamp?: string;
   notify: string[];
   /** Plain text. */
@@ -53,7 +56,9 @@ export type Review = {
   payload: ReviewPayload;
   response_schema: JsonSchemaObject;
   ui_schema?: JsonSchemaObject;
+  /** The human's answer, validated against response_schema. Set on APPROVE. */
   response?: Record<string, unknown>;
+  /** Why it was denied (DENY) or cancelled (CANCELLED). */
   reason?: string;
   context: ReviewContext;
   error_detail?: string;
@@ -88,3 +93,15 @@ export type CreateReviewResponse = {
   status: ReviewStatus;
   url: string;
 };
+
+/** Body of POST /api/review/{id}/confirm, after validation. */
+export type ConfirmReviewRequest =
+  | {
+      api_version: string;
+      decision: "APPROVE";
+      response: Record<string, unknown>;
+    }
+  | { api_version: string; decision: "DENY"; reason: string };
+
+/** Body of POST /api/review/{id}/cancel, after validation. */
+export type CancelReviewRequest = { api_version: string; reason: string };

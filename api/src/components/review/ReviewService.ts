@@ -4,10 +4,12 @@ import type { AccessConfig } from "../../config/AccessConfig.ts";
 import type { ApiCradle } from "../../container/Cradle.ts";
 import HttpException, {
   badRequest,
+  forbidden,
   notFound,
 } from "../../middleware/HttpException.ts";
 import type ExpiryScheduler from "./ExpiryScheduler.ts";
 import type NotificationService from "./NotificationService.ts";
+import type ResolutionService from "./ResolutionService.ts";
 import {
   API_VERSION,
   type CreateReviewResponse,
@@ -18,6 +20,10 @@ import {
 import type ReviewRepository from "./ReviewRepository.ts";
 import type ReviewValidator from "./ReviewValidator.ts";
 import { buildReviewId } from "./reviewId.ts";
+import {
+  MAX_TASK_OUTPUT_BYTES,
+  toTaskOutput,
+} from "./StepFunctionsCallback.ts";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 export const DEFAULT_EXPIRY_MS = 7 * DAY_MS;
@@ -25,6 +31,29 @@ export const DEFAULT_EXPIRY_MS = 7 * DAY_MS;
 export const MAX_EXPIRY_MS = 365 * DAY_MS;
 /** Stay comfortably under DynamoDB's 400 KB item limit. */
 export const MAX_ITEM_BYTES = 350 * 1024;
+
+const byteLength = (value: unknown) =>
+  Buffer.byteLength(JSON.stringify(value), "utf8");
+
+/** 409 for a review that has already left PENDING (or has run out of time),
+ *  saying who decided and when, for "Already decided by X". */
+const conflict = (review: Review, message?: string) => {
+  const defaultMessage: Record<Review["status"], string> = {
+    PENDING: "This review has expired",
+    COMPLETED: `Already decided by ${review.confirmation_email ?? "another reviewer"}`,
+    EXPIRED: "This review has expired",
+    CANCELLED: "This review was cancelled",
+    ERROR: review.decision
+      ? `Already decided by ${review.confirmation_email ?? "another reviewer"}`
+      : "This review is in an error state",
+  };
+  return new HttpException(409, message ?? defaultMessage[review.status], {
+    status: review.status,
+    decision: review.decision ?? null,
+    confirmation_email: review.confirmation_email ?? null,
+    confirmation_timestamp: review.confirmation_timestamp ?? null,
+  });
+};
 
 export type CreateReviewResult = {
   created: boolean;
@@ -38,6 +67,7 @@ export default class ReviewService {
   protected reviewValidator: ReviewValidator;
   protected notificationService: NotificationService;
   protected expiryScheduler: ExpiryScheduler;
+  protected resolutionService: ResolutionService;
 
   constructor({
     loggerProvider,
@@ -46,12 +76,14 @@ export default class ReviewService {
     reviewValidator,
     notificationService,
     expiryScheduler,
+    resolutionService,
   }: ApiCradle) {
     this.accessConfig = accessConfig;
     this.reviewRepository = reviewRepository;
     this.reviewValidator = reviewValidator;
     this.notificationService = notificationService;
     this.expiryScheduler = expiryScheduler;
+    this.resolutionService = resolutionService;
     this.logger = loggerProvider.provide("ReviewService");
   }
 
@@ -103,7 +135,7 @@ export default class ReviewService {
       context: request.context ?? { type: "NONE" },
     };
 
-    const size = Buffer.byteLength(JSON.stringify(review), "utf8");
+    const size = byteLength(review);
     if (size > MAX_ITEM_BYTES) {
       throw new HttpException(413, "Review is too large", {
         bytes: size,
@@ -141,6 +173,136 @@ export default class ReviewService {
       throw notFound("Review not found");
     }
     return toPublicReview(review);
+  }
+
+  /**
+   * Record a human's decision, then call back and publish the event.
+   *
+   * Returns 409 if the review has already left PENDING (including a lost race
+   * with another reviewer, a cancel or the expiry) or its expires_at has
+   * passed but the expiry schedule hasn't fired yet.
+   */
+  public async confirm(
+    reviewId: string,
+    body: unknown,
+    principal: Principal,
+  ): Promise<PublicReview> {
+    const request = this.reviewValidator.parseConfirmRequest(body);
+
+    const review = await this.reviewRepository.getById(reviewId);
+    if (!review) {
+      throw notFound("Review not found");
+    }
+    if (review.status !== "PENDING") {
+      throw conflict(review);
+    }
+    if (Date.parse(review.expires_at) <= Date.now()) {
+      throw conflict(review, "This review has expired");
+    }
+
+    if (request.decision === "APPROVE") {
+      const errors = this.reviewValidator.validateResponse(
+        review.response_schema,
+        request.response,
+      );
+      if (errors.length > 0) {
+        throw badRequest("Response does not match response_schema", {
+          errors,
+        });
+      }
+    }
+
+    const now = new Date().toISOString();
+    const fields: Partial<Review> = {
+      decision: request.decision,
+      response: request.decision === "APPROVE" ? request.response : undefined,
+      reason: request.decision === "DENY" ? request.reason : undefined,
+      confirmation_principal_id: principal.id,
+      confirmation_email: principal.email ?? undefined,
+      confirmation_timestamp: now,
+    };
+
+    const prospective: Review = { ...review, ...fields, status: "COMPLETED" };
+    if (byteLength(prospective) > MAX_ITEM_BYTES) {
+      throw new HttpException(413, "Response is too large");
+    }
+    if (
+      review.context.type === "STEP_FUNCTION" &&
+      byteLength(toTaskOutput(prospective)) > MAX_TASK_OUTPUT_BYTES
+    ) {
+      throw new HttpException(
+        413,
+        "Response is too large to return to Step Functions",
+      );
+    }
+
+    const completed = await this.reviewRepository.transition(
+      reviewId,
+      "PENDING",
+      "COMPLETED",
+      fields,
+    );
+    if (!completed) {
+      // Lost a race: show the winner.
+      const current = await this.reviewRepository.getById(reviewId);
+      throw conflict(current ?? review);
+    }
+
+    this.logger.info("Review confirmed", {
+      event: "review_confirmed",
+      review_id: reviewId,
+      decision: request.decision,
+      confirmation_principal_id: principal.id,
+    });
+    return toPublicReview(await this.resolutionService.resolve(completed));
+  }
+
+  /**
+   * Cancel a PENDING review. Only the principal that created it may cancel.
+   * Idempotent: cancelling a CANCELLED review returns it unchanged. There is
+   * no Step Functions callback (the source asked for the cancel), but the
+   * event is published.
+   */
+  public async cancel(
+    reviewId: string,
+    body: unknown,
+    principal: Principal,
+  ): Promise<PublicReview> {
+    const request = this.reviewValidator.parseCancelRequest(body);
+
+    const review = await this.reviewRepository.getById(reviewId);
+    if (!review) {
+      throw notFound("Review not found");
+    }
+    if (review.source_principal_id !== principal.id) {
+      throw forbidden();
+    }
+    if (review.status === "CANCELLED") {
+      return toPublicReview(review);
+    }
+    if (review.status !== "PENDING") {
+      throw conflict(review);
+    }
+
+    const cancelled = await this.reviewRepository.transition(
+      reviewId,
+      "PENDING",
+      "CANCELLED",
+      { reason: request.reason },
+    );
+    if (!cancelled) {
+      const current = await this.reviewRepository.getById(reviewId);
+      if (current?.status === "CANCELLED") {
+        return toPublicReview(current);
+      }
+      throw conflict(current ?? review);
+    }
+
+    this.logger.info("Review cancelled", {
+      event: "review_cancelled",
+      review_id: reviewId,
+    });
+    return toPublicReview(await this.resolutionService.resolve(cancelled));
   }
 
   private resolveExpiresAt(now: Date, requested?: string) {

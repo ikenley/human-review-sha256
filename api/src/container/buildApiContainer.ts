@@ -1,6 +1,8 @@
 import { DynamoDBClient } from "@aws-sdk/client-dynamodb";
+import { EventBridgeClient } from "@aws-sdk/client-eventbridge";
 import { SchedulerClient } from "@aws-sdk/client-scheduler";
 import { SESClient } from "@aws-sdk/client-ses";
+import { SFNClient } from "@aws-sdk/client-sfn";
 import { DynamoDBDocumentClient } from "@aws-sdk/lib-dynamodb";
 import {
   type AwilixContainer,
@@ -17,10 +19,13 @@ import IssuerRegistry from "../auth/IssuerRegistry.ts";
 import JwtValidationService from "../auth/JwtValidationService.ts";
 import ExpiryScheduler from "../components/review/ExpiryScheduler.ts";
 import NotificationService from "../components/review/NotificationService.ts";
+import ResolutionService from "../components/review/ResolutionService.ts";
 import ReviewController from "../components/review/ReviewController.ts";
+import ReviewEventPublisher from "../components/review/ReviewEventPublisher.ts";
 import ReviewRepository from "../components/review/ReviewRepository.ts";
 import ReviewService from "../components/review/ReviewService.ts";
 import ReviewValidator from "../components/review/ReviewValidator.ts";
+import StepFunctionsCallback from "../components/review/StepFunctionsCallback.ts";
 import StatusController from "../components/status/StatusController.ts";
 import type { AccessConfig } from "../config/AccessConfig.ts";
 import { getConfigOptions } from "../config/index.ts";
@@ -70,8 +75,10 @@ export const buildApiContainer = (
         { marshallOptions: { removeUndefinedValues: true } },
       ),
     ).singleton(),
+    eventBridgeClient: asFunction(() => new EventBridgeClient()).singleton(),
     schedulerClient: asFunction(() => new SchedulerClient()).singleton(),
     sesClient: asFunction(() => new SESClient()).singleton(),
+    sfnClient: asFunction(() => new SFNClient()).singleton(),
 
     // App-lifetime: JWKS caches and the Ajv instance outlive a request.
     issuerRegistry: asFunction(
@@ -86,6 +93,9 @@ export const buildApiContainer = (
     reviewRepository: asClass(ReviewRepository).scoped(),
     notificationService: asClass(NotificationService).scoped(),
     expiryScheduler: asClass(ExpiryScheduler).scoped(),
+    stepFunctionsCallback: asClass(StepFunctionsCallback).scoped(),
+    reviewEventPublisher: asClass(ReviewEventPublisher).scoped(),
+    resolutionService: asClass(ResolutionService).scoped(),
     reviewService: asClass(ReviewService).scoped(),
 
     // App-lifetime: these register Express routes once at boot and pull

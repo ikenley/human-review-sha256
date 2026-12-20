@@ -21,6 +21,9 @@ export class ConfigOptions {
   baseDomain: string | null;
   /** DynamoDB endpoint override, e.g. http://localhost:8000 for DynamoDB Local. */
   dynamoDbEndpoint: string | null;
+  /** EventBridge bus for "Review Resolved" events (the core custom bus).
+   *  null only when APP_ENV=local, where events are logged instead. */
+  eventBusName: string | null;
   fromEmailAddress: string;
   logs: { level: string };
   nodeEnv: string;
@@ -32,8 +35,8 @@ export class ConfigOptions {
   scheduler: SchedulerConfig | null;
 }
 
-/** True when side effects that need real AWS resources (SES, Scheduler)
- *  should be logged instead of performed. */
+/** True when side effects that need real AWS resources (SES, Scheduler,
+ *  EventBridge, Step Functions) should be logged instead of performed. */
 export const isLocal = (config: ConfigOptions) => config.app.env === "local";
 
 /** Get ConfigOptions from env vars.
@@ -61,6 +64,7 @@ export const getConfigOptions = (): ConfigOptions => {
     aws: { region: requireEnv("AWS_REGION") },
     baseDomain: optionalEnv("BASE_DOMAIN") || null,
     dynamoDbEndpoint: optionalEnv("DYNAMODB_ENDPOINT") || null,
+    eventBusName: env === "local" ? null : requireEnv("EVENT_BUS_NAME"),
     fromEmailAddress: requireEnv("FROM_EMAIL_ADDRESS"),
     logs: { level: optionalEnv("LOGS__LEVEL", "http") },
     nodeEnv: requireEnv("NODE_ENV"),

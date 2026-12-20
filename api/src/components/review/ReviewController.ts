@@ -6,7 +6,7 @@ import { getRequestScope } from "../../container/getRequestScope.ts";
 
 const route = Router();
 
-/** /api/review routes. Confirm, cancel and the expire handler come next. */
+/** /api/review routes. */
 export default class ReviewController {
   protected authenticationMiddlewareProvider: AuthenticationMiddlewareProvider;
   protected authorizationMiddleware: AuthorizationMiddleware;
@@ -31,6 +31,28 @@ export default class ReviewController {
         const { reviewService, principal } = getRequestScope(res).cradle;
         const result = await reviewService.create(req.body, principal);
         res.status(result.created ? 201 : 200).json(result.body);
+      },
+    );
+
+    route.post(
+      "/:reviewId/confirm",
+      this.authorizationMiddleware.requireHuman,
+      async (req: Request<{ reviewId: string }>, res: Response) => {
+        const { reviewService, principal } = getRequestScope(res).cradle;
+        res.json(
+          await reviewService.confirm(req.params.reviewId, req.body, principal),
+        );
+      },
+    );
+
+    route.post(
+      "/:reviewId/cancel",
+      this.authorizationMiddleware.requireMachine,
+      async (req: Request<{ reviewId: string }>, res: Response) => {
+        const { reviewService, principal } = getRequestScope(res).cradle;
+        res.json(
+          await reviewService.cancel(req.params.reviewId, req.body, principal),
+        );
       },
     );
 
