@@ -129,6 +129,9 @@ After any transition out of `PENDING`, the handler (confirm, cancel or expire) d
 
 - On create, make a one-time **EventBridge Scheduler** schedule, `at(expires_at)`, named after the `review_id`, with `ActionAfterCompletion: DELETE`. It targets the expire handler.
 - The expire handler does a conditional update `PENDING → EXPIRED`, then runs the callback and event step. If the review was already resolved, it does nothing, so schedules don't need to be deleted on confirm.
+- The schedule is the clock: the handler doesn't re-check `expires_at`, because a schedule deletes itself after firing, so refusing an early firing would leave the review `PENDING` forever.
+- Storage errors are thrown so the scheduler retries (default: 185 attempts over 24 hours) and then sends the invocation to a DLQ (`SCHEDULER_DLQ_ARN`), which gets an alarm. Callback and event failures aren't thrown; they move the review to `ERROR` as usual.
+- The handler is a second entrypoint in the same image (`dist/index-expire-lambda.handler`). It builds a smaller container with no auth or Express, and needs no SSM parameter.
 - DynamoDB TTL is used **only for cleanup**: `ttl = expires_at + 90 days`.
 
 ## Data layer
@@ -263,7 +266,9 @@ Terraform in `template-infrastructure/dev/human_review`, forked from `ai_app`, w
 - CloudFront: `/api/*` → Lambda (Docker image); default → S3 React SPA (with SPA fallback)
 - DynamoDB table (pk only, TTL on `ttl`)
 - API Lambda IAM: DynamoDB, `ses:SendEmail`, `states:SendTaskSuccess` / `SendTaskFailure`, `events:PutEvents` on the core bus, `scheduler:CreateSchedule` + `iam:PassRole` for the scheduler role, `ssm:GetParameter` on the config
-- EventBridge Scheduler group + execution role that invokes the expire handler
+- Expire Lambda: same image, command `dist/index-expire-lambda.handler`, same env vars as the API Lambda
+- EventBridge Scheduler group + execution role (`lambda:InvokeFunction` on the expire Lambda, `sqs:SendMessage` on the DLQ)
+- SQS dead-letter queue for failed expiry invocations, with a depth alarm
 - SSM config parameter (value managed outside Terraform, or with `lifecycle { ignore_changes = [value] }`)
 - sfn-shim Lambda
 - Outbound identity federation enabled on the account (one-time CLI step)

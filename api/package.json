@@ -10,6 +10,7 @@
     "dev": "NODE_ENV=development node --watch src/index.ts",
     "start": "node src/index.ts",
     "create-local-table": "node scripts/create-local-table.ts",
+    "expire-local": "node scripts/expire-local.ts",
     "test": "vitest run",
     "test:watch": "vitest",
     "test-coverage": "vitest run --coverage",

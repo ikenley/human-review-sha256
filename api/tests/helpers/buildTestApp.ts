@@ -6,6 +6,8 @@ import {
   parseAccessConfig,
 } from "../../src/config/AccessConfig.ts";
 import buildApiContainer from "../../src/container/buildApiContainer.ts";
+import buildExpireContainer from "../../src/container/buildExpireContainer.ts";
+import { createExpireHandler } from "../../src/index-expire-lambda.ts";
 import { FakeDynamoDb, RecordingClient } from "./fakes.ts";
 import { localJwks, TRUSTED_ISSUERS } from "./tokens.ts";
 
@@ -68,4 +70,19 @@ export const buildTestApp = () => {
   app = express();
   container.cradle.expressLoader.load(app, container);
   return app;
+};
+
+/**
+ * The real expire handler on the real expire container, sharing the same fake
+ * AWS clients as buildTestApp(), so a test can create a review over HTTP and
+ * then expire it.
+ */
+export const buildTestExpireHandler = () => {
+  const container = buildExpireContainer();
+  container.register({
+    dynamoDBDocumentClient: asValue(dynamo as any),
+    sfnClient: asValue(sfn as any),
+    eventBridgeClient: asValue(eventBridge as any),
+  });
+  return createExpireHandler(container);
 };

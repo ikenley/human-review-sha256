@@ -1,5 +1,5 @@
 import type winston from "winston";
-import type { ApiCradle } from "../../container/Cradle.ts";
+import type { CoreCradle } from "../../container/Cradle.ts";
 import type { Review } from "./Review.ts";
 import type ReviewEventPublisher from "./ReviewEventPublisher.ts";
 import type ReviewRepository from "./ReviewRepository.ts";
@@ -31,7 +31,7 @@ export default class ResolutionService {
     reviewRepository,
     stepFunctionsCallback,
     reviewEventPublisher,
-  }: ApiCradle) {
+  }: CoreCradle) {
     this.reviewRepository = reviewRepository;
     this.stepFunctionsCallback = stepFunctionsCallback;
     this.reviewEventPublisher = reviewEventPublisher;

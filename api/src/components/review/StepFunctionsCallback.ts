@@ -5,7 +5,7 @@ import {
 } from "@aws-sdk/client-sfn";
 import type winston from "winston";
 import { type ConfigOptions, isLocal } from "../../config/index.ts";
-import type { ApiCradle } from "../../container/Cradle.ts";
+import type { CoreCradle } from "../../container/Cradle.ts";
 import type { Review } from "./Review.ts";
 
 /** What a waiting `.waitForTaskToken` state receives on success. A Choice
@@ -42,7 +42,7 @@ export default class StepFunctionsCallback {
   protected config: ConfigOptions;
   protected sfnClient: SFNClient;
 
-  constructor({ loggerProvider, config, sfnClient }: ApiCradle) {
+  constructor({ loggerProvider, config, sfnClient }: CoreCradle) {
     this.config = config;
     this.sfnClient = sfnClient;
     this.logger = loggerProvider.provide("StepFunctionsCallback");
