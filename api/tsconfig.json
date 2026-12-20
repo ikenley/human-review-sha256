@@ -25,11 +25,13 @@
     // and fails at runtime. This makes tsc reject that up front.
     "verbatimModuleSyntax": true,
     "sourceMap": true,
-    "rootDir": ".",
+    // ".." because the client contract test imports ../client/src. Emit-free;
+    // tsconfig.build.json narrows this back to ./src for the build.
+    "rootDir": "..",
     "noEmit": true,
     "outDir": "./dist",
     "types": ["node"],
-    "lib": ["ES6", "DOM"]
+    "lib": ["ES2022", "DOM"]
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules"]

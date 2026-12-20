@@ -36,7 +36,7 @@ scripts/         create-local-table.ts, expire-local.ts
 
 **Env vars** (deployment settings): see `.env.example`. Outside `APP_ENV=local`, `EVENT_BUS_NAME`, `SCHEDULER_GROUP_NAME`, `SCHEDULER_TARGET_ARN`, `SCHEDULER_ROLE_ARN` and `SCHEDULER_DLQ_ARN` are required. Both Lambdas read the same env vars, so give them one shared block in Terraform. In Lambda, `CONFIG_SSM_PARAM_NAME` names the access config parameter.
 
-**Access config** (who may call): JSON with `issuers`, `allowed_machine_principals` and `allowed_human_emails`, loaded once at startup. In Lambda it comes from the SSM parameter (SecureString); locally it comes from the file named by `HUMAN_REVIEW_CONFIG_FILE`. See `config.local.example.json`. Changes take effect on the next cold start.
+**Access config** (who may call): JSON with `issuers`, `allowed_machine_principals` and `allowed_human_emails`, loaded once at startup. In Lambda it comes from the SSM parameter (SecureString); locally it comes from the file named by `HUMAN_REVIEW_CONFIG_FILE`. See `config.local.example.json`. Each issuer pins its accepted signing `algorithms` (asymmetric only): `["ES384"]` for STS, matching the client's default, and `["RS256"]` for Cognito. Changes take effect on the next cold start.
 
 ## Local development
 
@@ -52,7 +52,7 @@ npm run dev                        # http://localhost:8090/api/status
 
 With `APP_ENV=local`, SES emails, expiry schedules, events and Step Functions callbacks are logged instead of sent. Since no schedule fires locally, expire a review by hand with `npm run expire-local -- <review_id>`.
 
-**Tokens:** machine tokens are real STS `GetWebIdentityToken` tokens from your local AWS credentials (regional endpoint, audience `human-review`). Add your local identity's `sub` to `allowed_machine_principals`; decode a token to see its exact form. Human tokens come from logging in through the dev auth-service.
+**Tokens:** machine tokens are real STS `GetWebIdentityToken` tokens from your local AWS credentials (regional endpoint, audience `human-review`). Add your local identity's `sub` to `allowed_machine_principals`: for a role session (including SSO) it's the role ARN, `arn:aws:iam::<account>:role/<name>`. Human tokens come from logging in through the dev auth-service.
 
 ## Scripts
 

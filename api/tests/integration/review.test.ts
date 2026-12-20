@@ -54,6 +54,29 @@ describe("authentication", () => {
     expect(response.statusCode).toBe(401);
   });
 
+  test("rejects a trusted key used with an algorithm the issuer doesn't allow", async () => {
+    // The RS256 key is in the JWKS (it signs human tokens), so only the
+    // machine issuer's ["ES384"] pin rejects this.
+    const token = await machineToken(ALLOWED_MACHINE, {
+      disallowedAlgorithm: true,
+    });
+    const response = await request(app)
+      .post(`${API_PREFIX}/review`)
+      .set("Authorization", bearer(token))
+      .send(validRequest());
+    expect(response.statusCode).toBe(401);
+  });
+
+  test("rejects a human token signed with a disallowed algorithm", async () => {
+    const token = await humanToken(ALLOWED_HUMAN, {
+      disallowedAlgorithm: true,
+    });
+    const response = await request(app)
+      .get(`${API_PREFIX}/review/anything`)
+      .set("Authorization", bearer(token));
+    expect(response.statusCode).toBe(401);
+  });
+
   test("rejects an expired token", async () => {
     const token = await machineToken(ALLOWED_MACHINE, {
       expiresIn: Math.floor(Date.now() / 1000) - 60,

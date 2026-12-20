@@ -202,7 +202,7 @@ The API accepts JWTs from a configured **list of trusted issuers**. Adding a non
 1. **Machines:** AWS STS `GetWebIdentityToken` (IAM outbound identity federation).
    - One-time setup: `aws iam enable-outbound-web-identity-federation` returns the account's issuer URL.
    - Caller roles need `sts:GetWebIdentityToken` and must use a **regional** STS endpoint.
-   - Verify signatures against `{issuer}/.well-known/jwks.json`; pin `iss` and `aud`. The identity is `sub`.
+   - Verify signatures against `{issuer}/.well-known/jwks.json`; pin `iss`, `aud` and the signing algorithm. Clients request **ES384** by default (security over portability); an issuer's `algorithms` list is relaxed to include RS256 only if some caller needs it. The identity is `sub`, which for a role session is the **role ARN** (`arn:aws:iam::<account>:role/<name>`), not the assumed-role session ARN, per the AWS token-claims docs.
 2. **Humans:** the centralized auth-service, using the same middleware and UI login flow as `ai-app/api`. The identity is `sub`, and `email` is checked against the allowlist.
 
 ### Allowlists (coarse authorization for v1)
@@ -213,16 +213,17 @@ One SSM parameter (SecureString, JSON), loaded once at Lambda startup:
 /${namespace}/${env}/human-review/config
 {
   "issuers": [
-    { "name": "aws-sts", "kind": "machine", "issuer": "<account issuer URL>", "audience": "human-review" },
+    { "name": "aws-sts", "kind": "machine", "issuer": "<account issuer URL>", "audience": "human-review",
+      "algorithms": ["ES384"] },
     { "name": "auth-service", "kind": "human", "issuer": "https://cognito-idp.<region>.amazonaws.com/<pool>",
-      "audience": "<app client id>", "token_use": "id" }
+      "audience": "<app client id>", "algorithms": ["RS256"], "token_use": "id" }
   ],
   "allowed_machine_principals": ["arn:aws:iam::924586450630:role/ik-dev-storybook-lambda"],
   "allowed_human_emails": ["approver@example.com"]
 }
 ```
 
-The trusted issuers live in the same document, so adding a non-AWS machine issuer is a config change.
+The trusted issuers live in the same document, so adding a non-AWS machine issuer is a config change. Each issuer must list its accepted `algorithms` (asymmetric only; `HS*` and `none` fail validation at startup). Cognito signs only with RS256.
 
 | Endpoint | Who |
 |---|---|
@@ -241,13 +242,22 @@ SES (the account is out of the sandbox). One email per `notify` address containi
 
 ## TypeScript client
 
-A tiny package in this repo (`client/`):
+A tiny package in this repo (`client/`); see `client/README.md`.
 
-- `getToken()`: `GetWebIdentityToken` with the configured audience, cached until near expiry
+- `stsTokenProvider()`: `GetWebIdentityToken` with the configured audience, cached until 60 s before expiry
 - `createReview(req)`, `getReview(id)`, `cancelReview(id, reason)`
 - `waitForResolution(id, { intervalMs, timeoutMs })`: a polling helper for pull-based sources
+- Retries 429/5xx and network errors only where safe: GET, cancel, and create with an `idempotency_key`
+- Its wire types are a copy of the API's; `api/tests/integration/client-contract.test.ts` runs the client against the real API to catch drift
 
-The Step Functions **Lambda shim** (`sfn-shim/`) is the client's first user. It's invoked by a state machine with `lambda:invoke.waitForTaskToken`, and calls `createReview` with `context: { type: "STEP_FUNCTION", task_token }`.
+## Step Functions shim
+
+`sfn-shim/` is the client's first user; see `sfn-shim/README.md` for the state machine snippet.
+
+- The state machine invokes it with `lambda:invoke.waitForTaskToken`, passing `{ task_token, review }`. The shim calls `createReview` with `context: { type: "STEP_FUNCTION", task_token }`.
+- **Idempotency key = SHA-256 of the task token.** Async Lambda retries and duplicate deliveries reuse the token, so they map to one review. A state-level `Retry` gets a new token, and so a new review.
+- **The shim fails the task itself.** The invocation is asynchronous, so the state can't see a thrown error. The shim calls `SendTaskFailure` with `HumanReview.InvalidRequest`, `HumanReview.Unauthorized` or `HumanReview.CreateFailed`. It throws only when it can't (no token, or `SendTaskFailure` failed).
+- **Packaging:** bundled with esbuild (client and AWS SDK included) into its own small image, built from the repo root.
 
 ## Repository layout
 
@@ -270,7 +280,8 @@ Terraform in `template-infrastructure/dev/human_review`, forked from `ai_app`, w
 - EventBridge Scheduler group + execution role (`lambda:InvokeFunction` on the expire Lambda, `sqs:SendMessage` on the DLQ)
 - SQS dead-letter queue for failed expiry invocations, with a depth alarm
 - SSM config parameter (value managed outside Terraform, or with `lifecycle { ignore_changes = [value] }`)
-- sfn-shim Lambda
+- sfn-shim Lambda (its own image, built from the repo root with `sfn-shim/Dockerfile`; 60 s timeout; `sts:GetWebIdentityToken` + `states:SendTaskFailure`; its role ARN in `allowed_machine_principals`)
+- Outbound identity federation: the API's STS issuer entry needs the account's issuer URL from `aws iam get-outbound-web-identity-federation-info`
 - Outbound identity federation enabled on the account (one-time CLI step)
 
 ## Local development and testing
@@ -282,7 +293,7 @@ Terraform in `template-infrastructure/dev/human_review`, forked from `ai_app`, w
 
 ### Local auth
 
-- **Machine tokens (local dev):** use real tokens. With local AWS credentials (e.g. an SSO profile) that are allowed `sts:GetWebIdentityToken`, the client or a `scripts/get-token.ts` helper calls regional STS. The local API verifies against the account's real issuer JWKS, which needs internet access. The local config's `allowed_machine_principals` must include the `sub` of *your* local identity. That's typically an SSO assumed-role session; check the exact format by decoding a token.
+- **Machine tokens (local dev):** use real tokens. With local AWS credentials (e.g. an SSO profile) that are allowed `sts:GetWebIdentityToken`, the client or a `scripts/get-token.ts` helper calls regional STS. The local API verifies against the account's real issuer JWKS, which needs internet access. The local config's `allowed_machine_principals` must include the `sub` of *your* local identity: the ARN of the role behind your SSO session (decode a token to confirm).
 - **Human tokens (local dev):** log in through a dev auth-service, using the same flow as ai-app's local setup. The AWS SDK can't issue these.
 - **Tests:** don't mock the verifier. Generate an in-memory key pair and JWKS (`jose`), register it as a trusted issuer in the test config, and sign machine and human test tokens with it. That runs the real verification path (issuer, audience, expiry and allowlist checks) without a network call.
 

@@ -42,6 +42,7 @@ export default class JwtValidationService {
       const { payload } = await jwtVerify(token, getKey, {
         issuer: issuer.issuer,
         audience: issuer.audience,
+        algorithms: issuer.algorithms,
         requiredClaims: ["sub", "exp"],
       });
 
