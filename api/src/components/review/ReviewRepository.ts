@@ -6,7 +6,7 @@ import {
 } from "@aws-sdk/lib-dynamodb";
 import type winston from "winston";
 import type { ConfigOptions } from "../../config/index.ts";
-import type { ApiCradle } from "../../container/Cradle.ts";
+import type { CoreCradle } from "../../container/Cradle.ts";
 import type { Review, ReviewStatus } from "./Review.ts";
 
 /** Days a resolved review is kept after expires_at before TTL deletes it. */
@@ -27,7 +27,7 @@ export default class ReviewRepository {
   protected config: ConfigOptions;
   protected dynamoDBDocumentClient: DynamoDBDocumentClient;
 
-  constructor({ loggerProvider, config, dynamoDBDocumentClient }: ApiCradle) {
+  constructor({ loggerProvider, config, dynamoDBDocumentClient }: CoreCradle) {
     this.config = config;
     this.dynamoDBDocumentClient = dynamoDBDocumentClient;
     this.logger = loggerProvider.provide("ReviewRepository");

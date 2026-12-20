@@ -10,6 +10,7 @@ import type IssuerRegistry from "../auth/IssuerRegistry.ts";
 import type JwtValidationService from "../auth/JwtValidationService.ts";
 import type { Principal } from "../auth/Principal.ts";
 import type ExpiryScheduler from "../components/review/ExpiryScheduler.ts";
+import type ExpiryService from "../components/review/ExpiryService.ts";
 import type NotificationService from "../components/review/NotificationService.ts";
 import type ResolutionService from "../components/review/ResolutionService.ts";
 import type ReviewController from "../components/review/ReviewController.ts";
@@ -28,37 +29,51 @@ import type LoggerProvider from "../utils/LoggerProvider.ts";
 /**
  * The dependency injection cradle (awilix PROXY mode).
  *
- * A class declares the keys it needs by destructuring this object, and the
- * registration table in buildApiContainer is typed against the same
- * interface, so a missing registration is a compile error.
+ * A class declares the keys it needs by destructuring this object, and each
+ * container's registration table is typed against the same interface, so a
+ * missing registration is a compile error.
+ *
+ * Two entrypoints build two graphs. `CoreCradle` is what both need: storage
+ * and resolution (callback + event). A class shared by both takes
+ * `CoreCradle`, so either container can construct it.
  */
-export interface ApiCradle {
+
+/** Shared by the HTTP API and the expire handler. */
+export interface CoreCradle {
   config: ConfigOptions;
-  accessConfig: AccessConfig;
   logger: winston.Logger;
 
-  /** Request-scoped. Only a scope can supply this. */
+  /** Per request (API) or per invocation (expire). Only a scope supplies it. */
   requestId: string;
-  /** Request-scoped. Registered by the authentication middleware. */
-  principal: Principal;
 
   dynamoDBDocumentClient: DynamoDBDocumentClient;
   eventBridgeClient: EventBridgeClient;
+  sfnClient: SFNClient;
+
+  loggerProvider: LoggerProvider;
+  reviewRepository: ReviewRepository;
+  stepFunctionsCallback: StepFunctionsCallback;
+  reviewEventPublisher: ReviewEventPublisher;
+  resolutionService: ResolutionService;
+  expiryService: ExpiryService;
+}
+
+/** The HTTP API graph: auth, create-time side effects, and Express wiring. */
+export interface ApiCradle extends CoreCradle {
+  accessConfig: AccessConfig;
+
+  /** Request-scoped. Registered by the authentication middleware. */
+  principal: Principal;
+
   schedulerClient: SchedulerClient;
   sesClient: SESClient;
-  sfnClient: SFNClient;
 
   issuerRegistry: IssuerRegistry;
   reviewValidator: ReviewValidator;
 
-  loggerProvider: LoggerProvider;
   jwtValidationService: JwtValidationService;
-  reviewRepository: ReviewRepository;
   notificationService: NotificationService;
   expiryScheduler: ExpiryScheduler;
-  stepFunctionsCallback: StepFunctionsCallback;
-  reviewEventPublisher: ReviewEventPublisher;
-  resolutionService: ResolutionService;
   reviewService: ReviewService;
 
   authenticationMiddlewareProvider: AuthenticationMiddlewareProvider;
@@ -68,3 +83,6 @@ export interface ApiCradle {
   routeService: RouteService;
   expressLoader: ExpressLoader;
 }
+
+/** The expire handler graph: core only. */
+export type ExpireCradle = CoreCradle;

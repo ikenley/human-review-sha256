@@ -7,6 +7,9 @@ import type { ConfigOptions } from "../../config/index.ts";
 import type { ApiCradle } from "../../container/Cradle.ts";
 import type { Review } from "./Review.ts";
 
+/** The Input each schedule passes to the expire handler. */
+export type ExpireEvent = { review_id: string };
+
 /** Formats an ISO timestamp for Scheduler's `at()`: UTC, no zone suffix, no
  *  fractional seconds. */
 export const toAtExpression = (iso: string) =>
@@ -52,7 +55,10 @@ export default class ExpiryScheduler {
           Target: {
             Arn: scheduler.targetArn,
             RoleArn: scheduler.roleArn,
-            Input: JSON.stringify({ review_id: review.review_id }),
+            Input: JSON.stringify({
+              review_id: review.review_id,
+            } satisfies ExpireEvent),
+            DeadLetterConfig: { Arn: scheduler.deadLetterArn },
           },
         }),
       );

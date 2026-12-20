@@ -10,6 +10,9 @@ export type SchedulerConfig = {
   targetArn: string;
   /** Role EventBridge Scheduler assumes to invoke the target. */
   roleArn: string;
+  /** SQS queue for expiry invocations that still fail after the scheduler's
+   *  retries (default: 185 attempts over 24 hours). Alarm on its depth. */
+  deadLetterArn: string;
 };
 
 /** Non-sensitive deployment configuration, read from env vars.
@@ -52,6 +55,7 @@ export const getConfigOptions = (): ConfigOptions => {
           groupName: requireEnv("SCHEDULER_GROUP_NAME"),
           targetArn: requireEnv("SCHEDULER_TARGET_ARN"),
           roleArn: requireEnv("SCHEDULER_ROLE_ARN"),
+          deadLetterArn: requireEnv("SCHEDULER_DLQ_ARN"),
         };
 
   return {

@@ -22,6 +22,7 @@ const testEnv: Record<string, string> = {
   SCHEDULER_TARGET_ARN:
     "arn:aws:lambda:us-east-1:000000000000:function:test-expire",
   SCHEDULER_ROLE_ARN: "arn:aws:iam::000000000000:role/test-scheduler",
+  SCHEDULER_DLQ_ARN: "arn:aws:sqs:us-east-1:000000000000:test-expire-dlq",
   CONFIG_SSM_PARAM_NAME: "/test/human-review/config",
   HUMAN_REVIEW_CONFIG_FILE: "/nonexistent/config.json",
 };

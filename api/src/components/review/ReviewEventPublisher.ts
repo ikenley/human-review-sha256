@@ -4,7 +4,7 @@ import {
 } from "@aws-sdk/client-eventbridge";
 import type winston from "winston";
 import type { ConfigOptions } from "../../config/index.ts";
-import type { ApiCradle } from "../../container/Cradle.ts";
+import type { CoreCradle } from "../../container/Cradle.ts";
 import type { Review } from "./Review.ts";
 
 export const EVENT_SOURCE = "human-review";
@@ -36,7 +36,7 @@ export default class ReviewEventPublisher {
   protected config: ConfigOptions;
   protected eventBridgeClient: EventBridgeClient;
 
-  constructor({ loggerProvider, config, eventBridgeClient }: ApiCradle) {
+  constructor({ loggerProvider, config, eventBridgeClient }: CoreCradle) {
     this.config = config;
     this.eventBridgeClient = eventBridgeClient;
     this.logger = loggerProvider.provide("ReviewEventPublisher");
