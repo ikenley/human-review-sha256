@@ -4,18 +4,20 @@
       "name": "aws-sts",
       "kind": "machine",
       "issuer": "https://REPLACE-WITH-ACCOUNT-ISSUER-FROM-enable-outbound-web-identity-federation",
-      "audience": "human-review"
+      "audience": "human-review",
+      "algorithms": ["ES384"]
     },
     {
       "name": "auth-service",
       "kind": "human",
       "issuer": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_REPLACE",
       "audience": "REPLACE-WITH-COGNITO-APP-CLIENT-ID",
+      "algorithms": ["RS256"],
       "token_use": "id"
     }
   ],
   "allowed_machine_principals": [
-    "REPLACE-WITH-THE-sub-OF-YOUR-LOCAL-IDENTITY (decode a token to see it)"
+    "arn:aws:iam::REPLACE-ACCOUNT:role/REPLACE-YOUR-SSO-OR-DEV-ROLE"
   ],
   "allowed_human_emails": ["you@example.com"]
 }

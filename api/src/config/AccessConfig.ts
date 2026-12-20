@@ -4,6 +4,23 @@ import { Ajv } from "ajv";
 
 export type PrincipalKind = "machine" | "human";
 
+/** Asymmetric JWS algorithms only: the API holds public keys, never shared
+ *  secrets, so HS* (and "none") can't be configured. */
+export const SIGNING_ALGORITHMS = [
+  "RS256",
+  "RS384",
+  "RS512",
+  "PS256",
+  "PS384",
+  "PS512",
+  "ES256",
+  "ES384",
+  "ES512",
+  "EdDSA",
+] as const;
+
+export type SigningAlgorithm = (typeof SIGNING_ALGORITHMS)[number];
+
 /** A JWT issuer the API trusts. */
 export type TrustedIssuer = {
   /** Short label for logs, e.g. "aws-sts" or "auth-service". */
@@ -14,6 +31,9 @@ export type TrustedIssuer = {
   issuer: string;
   /** Must appear in the token's `aud` claim. */
   audience: string;
+  /** The only `alg` values accepted from this issuer, e.g. ["ES384"] for STS,
+   *  ["RS256"] for Cognito. Required, so each issuer is pinned explicitly. */
+  algorithms: SigningAlgorithm[];
   /** Defaults to `${issuer}/.well-known/jwks.json` (true for STS and Cognito). */
   jwks_uri?: string;
   /** If set, the token's `token_use` claim must equal it (Cognito: "id"). */
@@ -41,12 +61,18 @@ const accessConfigSchema = {
       items: {
         type: "object",
         additionalProperties: false,
-        required: ["name", "kind", "issuer", "audience"],
+        required: ["name", "kind", "issuer", "audience", "algorithms"],
         properties: {
           name: { type: "string", minLength: 1 },
           kind: { enum: ["machine", "human"] },
           issuer: { type: "string", minLength: 1 },
           audience: { type: "string", minLength: 1 },
+          algorithms: {
+            type: "array",
+            minItems: 1,
+            uniqueItems: true,
+            items: { enum: SIGNING_ALGORITHMS },
+          },
           jwks_uri: { type: "string", minLength: 1 },
           token_use: { type: "string", minLength: 1 },
         },

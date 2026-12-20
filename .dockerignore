@@ -1,0 +1,9 @@
+# Applies to images built with the repo root as context (sfn-shim/Dockerfile).
+# api/ builds with api/ as its context and has its own .dockerignore.
+**/node_modules
+**/dist
+**/coverage
+**/*.log
+.git
+.env
+**/.env

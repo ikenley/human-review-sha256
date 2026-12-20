@@ -1,0 +1,40 @@
+{
+  "name": "human-review-sfn-shim",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lambda shim: Step Functions .waitForTaskToken -> HumanReview review",
+  "type": "module",
+  "scripts": {
+    "build": "npm --prefix ../client run build && node build.ts",
+    "typecheck": "npm --prefix ../client run build && tsc --noEmit",
+    "test": "npm --prefix ../client run build && vitest run",
+    "check": "biome check --write",
+    "lint": "biome lint",
+    "clean": "rm -rf dist"
+  },
+  "author": "ikenley",
+  "license": "SEE LICENSE IN LICENSE",
+  "dependencies": {
+    "@aws-sdk/client-sfn": "^3.1189.0",
+    "human-review-client": "file:../client"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "2.5.15",
+    "@types/aws-lambda": "^8.10.165",
+    "@types/node": "^26.6.12",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2",
+    "vitest": "^5.1.1"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "npm",
+      "version": ">=12",
+      "onFail": "error"
+    }
+  },
+  "allowScripts": {
+    "esbuild": false,
+    "fsevents": false
+  }
+}
